@@ -1,0 +1,279 @@
+package croc
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/schollz/croc/v11/src/crypt"
+	log "github.com/schollz/croc/v11/src/logger"
+	"github.com/schollz/croc/v11/src/message"
+)
+
+const agileFeature = "crypto-agile-v1"
+const agileTimeout = 15 * time.Second
+const (
+	offer         message.Type = "agile-offer-v1"
+	selectSuites  message.Type = "agile-select-v1"
+	confirmSuites message.Type = "agile-confirm-v1"
+	drained       message.Type = "agile-drained-v1"
+	keyUpdate     message.Type = "agile-key-update-v1"
+	cryptoUpdate  message.Type = "agile-crypto-update-v1"
+	updateAck     message.Type = "agile-update-ack-v1"
+)
+
+func agileMask(policy string) (byte, error) {
+	switch policy {
+	case "both":
+		return crypt.SuiteAES | crypt.SuiteChaCha, nil
+	case "aes":
+		return crypt.SuiteAES, nil
+	case "chacha":
+		return crypt.SuiteChaCha, nil
+	default:
+		return 0, fmt.Errorf("unknown agile policy %q", policy)
+	}
+}
+
+type agileSession struct {
+	root, rxKey             []byte
+	rxSeq                   uint64 // control reader only
+	id                      [16]byte
+	mask, suite             byte
+	interval, number, count uint32
+	epoch                   *crypt.Epoch
+	mu                      sync.Mutex // receiver control transitions and data worker
+	events                  chan message.Message
+}
+
+func (s *agileSession) install(number uint32, suite byte) error {
+	epoch, err := crypt.NewEpoch(s.root, s.id, number, suite)
+	if err != nil {
+		return err
+	}
+	s.epoch, s.number, s.suite, s.count = epoch, number, suite, 0
+	log.Debugf("agile epoch=%d suite=%d", number, suite)
+	return nil
+}
+
+// The control reader requests one frame per iteration. During PAKE
+// confirmation this goroutine owns the socket until negotiation returns.
+func (c *Client) negotiateAgile(root []byte) error {
+	mask, err := agileMask(c.Options.AgilePolicy)
+	if err != nil {
+		return err
+	}
+	tx, err := crypt.AgileKey(root, "control/sender", 32)
+	if err != nil {
+		return err
+	}
+	rx, err := crypt.AgileKey(root, "control/receiver", 32)
+	if err != nil {
+		return err
+	}
+	if !c.Options.IsSender {
+		tx, rx = rx, tx
+	}
+	id, err := crypt.AgileKey(root, "session-id", 16)
+	if err != nil {
+		return err
+	}
+	s := &agileSession{root: root, rxKey: rx, rxSeq: 1, id: [16]byte(id), events: make(chan message.Message, 2)}
+	conn := c.connection(0)
+	deadline := time.Now().Add(agileTimeout)
+	read := func(kind message.Type) ([]byte, error) {
+		for {
+			b, err := conn.ReceiveWithDeadlineLimit(deadline, 4096)
+			if err != nil {
+				return nil, err
+			}
+			if bytes.Equal(b, []byte{1}) {
+				continue
+			}
+			m, err := message.DecodeWithLimit(rx, b, 2048)
+			if err != nil {
+				return nil, err
+			}
+			if m.Type != kind {
+				return nil, fmt.Errorf("expected %s during negotiation", kind)
+			}
+			return m.Bytes, nil
+		}
+	}
+	send := func(kind message.Type, b []byte) error {
+		return message.Send(conn, tx, message.Message{Type: kind, Bytes: b})
+	}
+	// Fixed encoding: session id, sender mask, receiver selection, interval.
+	params := append([]byte(nil), id...)
+	params = append(params, mask, 0)
+	params = binary.BigEndian.AppendUint32(params, c.Options.AgileChunks)
+	if c.Options.IsSender {
+		if err := send(offer, params); err != nil {
+			return err
+		}
+		selected, err := read(selectSuites)
+		if err != nil {
+			return err
+		}
+		if len(selected) != 22 || selected[17] == 0 || selected[17]&mask != selected[17] {
+			return errors.New("no acceptable agile suite")
+		}
+		params[17] = selected[17]
+		if !bytes.Equal(params, selected) {
+			return errors.New("agile negotiation mismatch")
+		}
+		if err := send(confirmSuites, params); err != nil {
+			return err
+		}
+	} else {
+		params, err = read(offer)
+		if err != nil {
+			return err
+		}
+		if len(params) != 22 || !bytes.Equal(params[:16], id) || params[16]&^byte(3) != 0 || params[17] != 0 {
+			return errors.New("invalid agile offer")
+		}
+		params[17] = params[16] & mask
+		if params[17] == 0 {
+			return errors.New("no common agile suite")
+		}
+		if binary.BigEndian.Uint32(params[18:]) > 1<<24 {
+			return errors.New("invalid agile update interval")
+		}
+		if err := send(selectSuites, params); err != nil {
+			return err
+		}
+		confirmed, err := read(confirmSuites)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(params, confirmed) {
+			return errors.New("agile confirmation mismatch")
+		}
+	}
+	s.mask, s.interval = params[17], binary.BigEndian.Uint32(params[18:])
+	initial := byte(crypt.SuiteAES)
+	if s.mask&initial == 0 {
+		initial = crypt.SuiteChaCha
+	}
+	if err := s.install(1, initial); err != nil {
+		return err
+	}
+	c.Key, c.agile = tx, s
+	conn.EnableOrderedControl()
+	return nil
+}
+
+// A boundary identifies the exact previous epoch and number of completed
+// writes, as well as the next epoch and its suite.
+func (s *agileSession) boundary() (message.Type, byte, []byte) {
+	next := s.suite
+	kind := keyUpdate
+	if s.mask == 3 {
+		next = 3 - s.suite
+		kind = cryptoUpdate
+	}
+	b := append([]byte(nil), s.id[:]...)
+	b = binary.BigEndian.AppendUint32(b, s.number)
+	b = binary.BigEndian.AppendUint32(b, s.count)
+	b = binary.BigEndian.AppendUint32(b, s.number+1)
+	return kind, next, append(b, next)
+}
+
+func (c *Client) awaitAgile(a *transferAttemptState, kind message.Type, want []byte) error {
+	timer := time.NewTimer(agileTimeout)
+	defer timer.Stop()
+	select {
+	case m := <-c.agile.events:
+		if m.Type == kind && bytes.Equal(m.Bytes, want) {
+			return nil
+		}
+		return errors.New("agile acknowledgement mismatch")
+	case <-timer.C:
+		return transferDisconnectError{err: fmt.Errorf("timeout waiting for %s", kind)}
+	case <-a.contextDone():
+		return errors.New("agile transfer interrupted")
+	}
+}
+
+func (c *Client) sealAgile(a *transferAttemptState, dst []byte, file uint32, off uint64, n uint32, plain []byte) ([]byte, error) {
+	s := c.agile
+	if s.interval != 0 && s.count == s.interval {
+		started := time.Now()
+		kind, next, request := s.boundary()
+		if err := c.awaitAgile(a, drained, request); err != nil {
+			return nil, err
+		}
+		if err := message.Send(c.connection(0), c.Key, message.Message{Type: kind, Bytes: request}); err != nil {
+			return nil, err
+		}
+		digest := sha256.Sum256(request)
+		if err := c.awaitAgile(a, updateAck, digest[:]); err != nil {
+			return nil, err
+		}
+		if err := s.install(s.number+1, next); err != nil {
+			return nil, err
+		}
+		log.Debugf("agile update complete epoch=%d suite=%d pause_us=%d", s.number, s.suite, time.Since(started).Microseconds())
+	}
+	data, err := s.epoch.Seal(dst, file, off, n, plain)
+	if err == nil {
+		s.count++
+	}
+	return data, err
+}
+
+func (c *Client) openAgile(frame []byte, file uint32) ([]byte, uint64, uint32, error) {
+	s := c.agile
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.interval != 0 && s.count >= s.interval {
+		return nil, 0, 0, errors.New("agile epoch awaiting update")
+	}
+	return s.epoch.Open(frame, file)
+}
+
+func (c *Client) agileWritten() error {
+	s := c.agile
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.count++
+	if s.interval != 0 && s.count == s.interval {
+		_, _, request := s.boundary()
+		return message.Send(c.connection(0), c.Key, message.Message{Type: drained, Bytes: request})
+	}
+	return nil
+}
+
+func (c *Client) processAgileUpdate(m message.Message) error {
+	s := c.agile
+	if s == nil {
+		return errors.New("unnegotiated agile message")
+	}
+	if c.Options.IsSender {
+		if m.Type != drained && m.Type != updateAck {
+			return errors.New("unexpected agile update")
+		}
+		select {
+		case s.events <- m:
+			return nil
+		default:
+			return errors.New("unexpected agile acknowledgement")
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kind, next, request := s.boundary()
+	if m.Type != kind || s.interval == 0 || s.count != s.interval || !bytes.Equal(m.Bytes, request) {
+		return errors.New("unexpected agile boundary")
+	}
+	if err := s.install(s.number+1, next); err != nil {
+		return err
+	}
+	digest := sha256.Sum256(request)
+	return message.Send(c.connection(0), c.Key, message.Message{Type: updateAck, Bytes: digest[:]})
+}

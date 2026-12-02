@@ -1,0 +1,178 @@
+package croc
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/schollz/croc/v11/src/message"
+)
+
+func TestAgileRejectsInvalidUpdateAndAcknowledgement(t *testing.T) {
+	s := &agileSession{root: make([]byte, 32), mask: 3, interval: 2, events: make(chan message.Message, 1)}
+	if err := s.install(1, 1); err != nil {
+		t.Fatal(err)
+	}
+	s.count = 2
+	c := &Client{agile: s}
+	kind, _, req := s.boundary()
+	bad := bytes.Clone(req)
+	bad[len(bad)-1] ^= 1
+	if err := c.processAgileUpdate(message.Message{Type: kind, Bytes: bad}); err == nil {
+		t.Fatal("accepted changed request")
+	}
+	if err := s.install(2, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.processAgileUpdate(message.Message{Type: kind, Bytes: req}); err == nil {
+		t.Fatal("accepted old request")
+	}
+	s.events <- message.Message{Type: updateAck, Bytes: bad}
+	if err := c.awaitAgile(&transferAttemptState{}, updateAck, req); err == nil {
+		t.Fatal("accepted unrelated ACK")
+	}
+}
+
+func TestAgileControlRecordAuthentication(t *testing.T) {
+	base := bytes.Repeat([]byte{7}, 32)
+	recordKey, err := message.ControlRecordKey(base, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := message.Encode(recordKey, message.Message{Type: updateAck, Bytes: []byte("sample")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := func(seq uint64, key []byte) *Client {
+		return &Client{Key: base, Options: Options{IsSender: true}, agile: &agileSession{
+			rxKey: key, rxSeq: seq, events: make(chan message.Message, 1),
+		}}
+	}
+	c := client(1, base)
+	if _, err := c.processMessage(wire, &transferAttemptState{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.processMessage(wire, &transferAttemptState{}); err == nil {
+		t.Fatal("accepted replayed control")
+	}
+	tampered := bytes.Clone(wire)
+	tampered[len(tampered)-1] ^= 1
+	if _, err := client(1, base).processMessage(tampered, &transferAttemptState{}); err == nil {
+		t.Fatal("accepted changed ACK")
+	}
+	if _, err := client(1, bytes.Repeat([]byte{8}, 32)).processMessage(wire, &transferAttemptState{}); err == nil {
+		t.Fatal("accepted wrong control key")
+	}
+}
+
+func TestAgileLostACKTimesOut(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exercises the real protocol timeout")
+	}
+	s := &agileSession{number: 1, events: make(chan message.Message)}
+	c := &Client{agile: s}
+	if err := c.awaitAgile(&transferAttemptState{}, updateAck, []byte("pending")); err == nil || s.number != 1 {
+		t.Fatal("advanced without an ACK")
+	}
+}
+
+func TestAgileReconnect(t *testing.T) {
+	for _, channel := range []int{0, 1} {
+		if err := runReconnectDropWithPolicy(t, channel, false, "both"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAgileTransfer(t *testing.T) {
+	for _, tt := range []struct {
+		name, tx, rx string
+		chunks       uint32
+		fail         bool
+	}{
+		{"rotate", "both", "both", 2, false}, {"rekey", "both", "aes", 2, false},
+		{"chacha", "chacha", "both", 2, false}, {"no_update", "both", "both", 0, false},
+		{"no_common", "aes", "chacha", 2, true}, {"legacy", "both", "", 2, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			relay := startTestRelay(t, 2)
+			source, out := t.TempDir(), t.TempDir()
+			data := make([]byte, 7*32768+91)
+			rand.Read(data)
+			path := filepath.Join(source, "fixture.bin")
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			paths := []string{path}
+			second := bytes.Repeat([]byte("compressible"), 1800)
+			if tt.name == "rotate" {
+				secondPath := filepath.Join(source, "second.bin")
+				if err := os.WriteFile(secondPath, second, 0600); err != nil {
+					t.Fatal(err)
+				}
+				paths = append(paths, secondPath)
+			}
+			files, dirs, total, err := GetFilesInfo(paths, false, false, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := Options{SharedSecret: "9174-agile-transfer-test", RelayAddress: relay.address, RelayPassword: "pass123", DisableLocal: true, DisableClipboard: true, NoPrompt: true, Curve: "siec"}
+			tx, rx := base, base
+			tx.IsSender, tx.Transport, tx.RelayPorts = true, TransportRelay, slices.Clone(relay.allPorts)
+			tx.AgilePolicy, rx.AgilePolicy, tx.AgileChunks = tt.tx, tt.rx, tt.chunks
+			rx.OutDir = out
+			s, err := newTestClient(tx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := newTestClient(rx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { cancelClients(s, r) })
+			results := make(chan error, 2)
+			go func() { results <- s.Send(files, dirs, total) }()
+			go func() { results <- r.Receive() }()
+			timeout := time.After(25 * time.Second)
+			for range 2 {
+				select {
+				case err := <-results:
+					if (err != nil) != tt.fail {
+						t.Fatalf("transfer result: %v", err)
+					}
+				case <-timeout:
+					t.Fatal("transfer timed out")
+				}
+			}
+			got, err := os.ReadFile(filepath.Join(out, "fixture.bin"))
+			if tt.fail {
+				if !os.IsNotExist(err) {
+					t.Fatal("unexpected output file")
+				}
+				return
+			}
+			if err != nil || sha256.Sum256(got) != sha256.Sum256(data) {
+				t.Fatalf("output hash mismatch: %v", err)
+			}
+			want := uint32(1)
+			if tt.chunks > 0 {
+				want = 4
+			}
+			if tt.name == "rotate" {
+				got, err := os.ReadFile(filepath.Join(out, "second.bin"))
+				if err != nil || sha256.Sum256(got) != sha256.Sum256(second) {
+					t.Fatalf("second file hash mismatch: %v", err)
+				}
+				want = 5
+			}
+			if s.agile.number != want || r.agile.number != want || s.agile.suite != r.agile.suite {
+				t.Fatalf("unexpected final epoch or suite")
+			}
+		})
+	}
+}
