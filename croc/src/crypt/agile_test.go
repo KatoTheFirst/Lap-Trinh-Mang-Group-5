@@ -26,6 +26,13 @@ func TestAgileFrame(t *testing.T) {
 		if _, err := other.aead.Open(nil, make([]byte, 12), frame[AgileHeaderSize:], frame[:AgileHeaderSize]); err == nil {
 			t.Fatal("second epoch key opened first epoch ciphertext")
 		}
+		secondFrame, err := other.Seal(nil, 2, 32768, 3, []byte("def"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.aead.Open(nil, make([]byte, 12), secondFrame[AgileHeaderSize:], secondFrame[:AgileHeaderSize]); err == nil {
+			t.Fatal("first epoch key opened second epoch ciphertext")
+		}
 		for i := range frame {
 			bad := bytes.Clone(frame)
 			bad[i] ^= 1
