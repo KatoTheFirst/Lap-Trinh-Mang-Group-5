@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -53,6 +54,12 @@ func agileSuiteName(suite byte) string {
 		return "ChaCha20-Poly1305"
 	default:
 		return "AES-256-GCM+ChaCha20-Poly1305"
+	}
+}
+
+func (c *Client) logAgile(format string, args ...any) {
+	if !c.Options.Quiet {
+		fmt.Fprintf(os.Stderr, "[agile] "+format+"\n", args...)
 	}
 }
 
@@ -187,7 +194,7 @@ func (c *Client) negotiateAgile(root []byte) error {
 	}
 	c.Key, c.agile = tx, s
 	conn.EnableOrderedControl()
-	log.Infof("[agile] session=%x epoch=1 suite=%s allowed=%s interval=%d chunks",
+	c.logAgile("session=%x epoch=1 suite=%s allowed=%s interval=%d chunks",
 		s.id[:4], agileSuiteName(initial), agileSuiteName(s.mask), s.interval)
 	return nil
 }
@@ -242,7 +249,7 @@ func (c *Client) sealAgile(a *transferAttemptState, dst []byte, file uint32, off
 		if err := s.install(s.number+1, next); err != nil {
 			return nil, err
 		}
-		log.Infof("[agile] %s ACK OK epoch=%d suite=%s chunks=%d pause_us=%d",
+		c.logAgile("%s ACK OK epoch=%d suite=%s chunks=%d pause_us=%d",
 			kind, s.number, agileSuiteName(s.suite), s.interval, time.Since(started).Microseconds())
 	}
 	data, err := s.epoch.Seal(dst, file, off, n, plain)
@@ -261,7 +268,7 @@ func (c *Client) openAgile(frame []byte, file uint32) ([]byte, uint64, uint32, e
 	}
 	data, offset, length, err := s.epoch.Open(frame, file)
 	if err != nil {
-		log.Infof("[agile] rejected frame in epoch=%d: %v", s.number, err)
+		c.logAgile("rejected frame in epoch=%d: %v", s.number, err)
 	}
 	return data, offset, length, err
 }
@@ -307,7 +314,7 @@ func (c *Client) processAgileUpdate(m message.Message) error {
 	if err := message.Send(c.connection(0), c.Key, message.Message{Type: updateAck, Bytes: digest[:]}); err != nil {
 		return err
 	}
-	log.Infof("[agile] %s verified epoch=%d suite=%s chunks=%d ACK sent",
+	c.logAgile("%s verified epoch=%d suite=%s chunks=%d ACK sent",
 		kind, s.number, agileSuiteName(s.suite), s.interval)
 	return nil
 }

@@ -1861,13 +1861,13 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	c.FilesToTransfer = filesInfo
 	c.tailcat.transferBytes.Store(totalLogicalTransferSize(filesInfo))
 	c.startTailcatPreparation()
+	flags, webURL := receiveInstructions(c.Options)
 	hashResult := make(chan error, 1)
 	go func() {
 		prepareErr := c.sendCollectFiles(filesInfo)
 		c.finishFilePreparation(prepareErr)
 		hashResult <- prepareErr
 	}()
-	flags, webURL := receiveInstructions(c.Options)
 	clipboardNotice := ""
 	if !c.Options.DisableClipboard {
 		clipboardText := formatClipboardText(c.Options.SharedSecret, flags, c.Options.ExtendedClipboard)
