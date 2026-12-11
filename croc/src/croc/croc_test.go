@@ -2326,21 +2326,22 @@ func runReconnectDropWithPolicy(t *testing.T, connIndex int, disableReceiverReco
 
 	uniqueSecret := fmt.Sprintf("reconnect-%d-%d", time.Now().UnixNano(), rand.Intn(10000))
 	sender, err := newTestClient(Options{
-		IsSender:       true,
-		SharedSecret:   uniqueSecret,
-		Debug:          true,
-		RelayAddress:   "127.0.0.1:" + controlPort,
-		RelayPassword:  "pass123",
-		NoPrompt:       true,
-		DisableLocal:   true,
-		Curve:          "siec",
-		Overwrite:      true,
-		GitIgnore:      false,
-		NoCompress:     true,
-		NoMultiplexing: true,
-		ThrottleUpload: "512K",
-		AgilePolicy:    policy,
-		AgileChunks:    4,
+		IsSender:         true,
+		SharedSecret:     uniqueSecret,
+		Debug:            true,
+		RelayAddress:     "127.0.0.1:" + controlPort,
+		RelayPassword:    "pass123",
+		NoPrompt:         true,
+		DisableLocal:     true,
+		DisableClipboard: true,
+		Curve:            "siec",
+		Overwrite:        true,
+		GitIgnore:        false,
+		NoCompress:       true,
+		NoMultiplexing:   true,
+		ThrottleUpload:   "512K",
+		AgilePolicy:      policy,
+		AgileChunks:      4,
 	})
 	if err != nil {
 		t.Fatalf("Create sender failed: %v", err)
@@ -2352,18 +2353,19 @@ func runReconnectDropWithPolicy(t *testing.T, connIndex int, disableReceiverReco
 	}
 
 	receiver, err := newTestClient(Options{
-		AgilePolicy:    policy,
-		IsSender:       false,
-		SharedSecret:   uniqueSecret,
-		Debug:          true,
-		RelayAddress:   "127.0.0.1:" + controlPort,
-		RelayPassword:  "pass123",
-		NoPrompt:       true,
-		DisableLocal:   true,
-		Curve:          "siec",
-		Overwrite:      true,
-		NoCompress:     true,
-		NoMultiplexing: true,
+		AgilePolicy:      policy,
+		IsSender:         false,
+		SharedSecret:     uniqueSecret,
+		Debug:            true,
+		RelayAddress:     "127.0.0.1:" + controlPort,
+		RelayPassword:    "pass123",
+		NoPrompt:         true,
+		DisableLocal:     true,
+		DisableClipboard: true,
+		Curve:            "siec",
+		Overwrite:        true,
+		NoCompress:       true,
+		NoMultiplexing:   true,
 	})
 	if err != nil {
 		t.Fatalf("Create receiver failed: %v", err)

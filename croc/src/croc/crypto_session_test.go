@@ -95,15 +95,25 @@ func TestAgileTransfer(t *testing.T) {
 		name, tx, rx string
 		chunks       uint32
 		fail         bool
+		size         int
+		finalEpoch   uint32
 	}{
-		{"rotate", "both", "both", 2, false}, {"rekey", "both", "aes", 2, false},
-		{"chacha", "chacha", "both", 2, false}, {"no_update", "both", "both", 0, false},
-		{"no_common", "aes", "chacha", 2, true}, {"legacy", "both", "", 2, true},
+		{"rotate", "both", "both", 2, false, 7*32768 + 91, 5},
+		{"rekey", "both", "aes", 2, false, 7*32768 + 91, 4},
+		{"chacha", "chacha", "both", 2, false, 7*32768 + 91, 4},
+		{"no_update", "both", "both", 0, false, 7*32768 + 91, 1},
+		{"no_common", "aes", "chacha", 2, true, 7*32768 + 91, 0},
+		{"legacy", "both", "", 2, true, 7*32768 + 91, 0},
+		{"empty", "both", "both", 2, false, 0, 1},
+		{"one_byte", "both", "both", 2, false, 1, 1},
+		{"exact_boundary", "both", "both", 2, false, 4 * 32768, 2},
+		{"one_past_boundary", "both", "both", 2, false, 4*32768 + 1, 3},
+		{"update_each_chunk", "both", "both", 1, false, 2 * 1024 * 1024, 64},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			relay := startTestRelay(t, 2)
 			source, out := t.TempDir(), t.TempDir()
-			data := make([]byte, 7*32768+91)
+			data := make([]byte, tt.size)
 			rand.Read(data)
 			path := filepath.Join(source, "fixture.bin")
 			if err := os.WriteFile(path, data, 0600); err != nil {
@@ -170,19 +180,15 @@ func TestAgileTransfer(t *testing.T) {
 			if err != nil || sha256.Sum256(got) != sha256.Sum256(data) {
 				t.Fatalf("output hash mismatch: %v", err)
 			}
-			want := uint32(1)
-			if tt.chunks > 0 {
-				want = 4
-			}
 			if tt.name == "rotate" {
 				got, err := os.ReadFile(filepath.Join(out, "second.bin"))
 				if err != nil || sha256.Sum256(got) != sha256.Sum256(second) {
 					t.Fatalf("second file hash mismatch: %v", err)
 				}
-				want = 5
 			}
-			if s.agile.number != want || r.agile.number != want || s.agile.suite != r.agile.suite {
-				t.Fatalf("unexpected final epoch or suite")
+			if s.agile.number != tt.finalEpoch || r.agile.number != tt.finalEpoch || s.agile.suite != r.agile.suite {
+				t.Fatalf("sender epoch/suite=%d/%d receiver=%d/%d, want epoch=%d and matching suites",
+					s.agile.number, s.agile.suite, r.agile.number, r.agile.suite, tt.finalEpoch)
 			}
 		})
 	}
