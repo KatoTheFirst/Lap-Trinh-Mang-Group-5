@@ -5,6 +5,22 @@ import (
 	"testing"
 )
 
+func TestAgileReceiveInstructions(t *testing.T) {
+	options := Options{
+		SharedSecret: "9174-demo-code", RelayAddress: "127.0.0.1:19009",
+		RelayPassword: "test-password", AgilePolicy: "chacha", Transport: TransportRelay,
+	}
+	flags, webURL := receiveInstructions(options)
+	const wantFlags = "--relay 127.0.0.1:19009 --pass test-password --agile chacha "
+	if flags != wantFlags || webURL != "" {
+		t.Fatalf("unexpected receive options: flags %q, URL %q", flags, webURL)
+	}
+	got := formatSendInstructions(options.SharedSecret, flags, webURL, "", false)
+	if !strings.Contains(got, "croc "+wantFlags+options.SharedSecret) || strings.Contains(got, "Or open:") {
+		t.Fatalf("unexpected instructions: %q", got)
+	}
+}
+
 func TestFormatSendInstructionsPlain(t *testing.T) {
 	const (
 		secret = "acid-pink-fostered-succeeding"

@@ -1867,20 +1867,10 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		c.finishFilePreparation(prepareErr)
 		hashResult <- prepareErr
 	}()
-	flags := &strings.Builder{}
-	if !c.Options.PublicRelay && c.Options.RelayAddress != models.DEFAULT_RELAY && !c.Options.OnlyLocal {
-		flags.WriteString("--relay " + shellQuote(c.Options.RelayAddress) + " ")
-	}
-	if c.Options.RelayPassword != models.DEFAULT_PASSPHRASE {
-		flags.WriteString("--pass " + shellQuote(c.Options.RelayPassword) + " ")
-	}
-	webURL := ""
-	if c.Options.Transport != TransportDERP {
-		webURL = webReceiveURL(c.Options.WebOrigin, c.Options.SharedSecret)
-	}
+	flags, webURL := receiveInstructions(c.Options)
 	clipboardNotice := ""
 	if !c.Options.DisableClipboard {
-		clipboardText := formatClipboardText(c.Options.SharedSecret, flags.String(), c.Options.ExtendedClipboard)
+		clipboardText := formatClipboardText(c.Options.SharedSecret, flags, c.Options.ExtendedClipboard)
 		if copyToClipboard(clipboardText, true, c.Options.ExtendedClipboard) {
 			clipboardNotice = "code copied to clipboard"
 			if c.Options.ExtendedClipboard {
@@ -1889,7 +1879,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 		}
 	}
 	output, colorEnabled := termui.Output(os.Stderr)
-	fmt.Fprint(output, formatSendInstructions(c.Options.SharedSecret, flags.String(), webURL, clipboardNotice, colorEnabled))
+	fmt.Fprint(output, formatSendInstructions(c.Options.SharedSecret, flags, webURL, clipboardNotice, colorEnabled))
 	if c.Options.ShowQrCode && webURL != "" {
 		showReceiveCommandQrCode(webURL)
 	}

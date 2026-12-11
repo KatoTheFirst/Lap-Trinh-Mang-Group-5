@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/schollz/croc/v11/src/models"
 	"github.com/schollz/croc/v11/src/termui"
 )
 
@@ -37,6 +38,21 @@ func shellQuote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func receiveInstructions(options Options) (flags, webURL string) {
+	if !options.PublicRelay && options.RelayAddress != models.DEFAULT_RELAY && !options.OnlyLocal {
+		flags += "--relay " + shellQuote(options.RelayAddress) + " "
+	}
+	if options.RelayPassword != models.DEFAULT_PASSPHRASE {
+		flags += "--pass " + shellQuote(options.RelayPassword) + " "
+	}
+	if options.AgilePolicy != "" {
+		flags += "--agile " + shellQuote(options.AgilePolicy) + " "
+	} else if options.Transport != TransportDERP {
+		webURL = webReceiveURL(options.WebOrigin, options.SharedSecret)
+	}
+	return
 }
 
 func formatSendInstructions(secret, flags, webURL, clipboardNotice string, colorEnabled bool) string {
