@@ -7,7 +7,8 @@ b"croc", a little-endian uint32 length and the payload. Data payloads begin
 with the plaintext 45-byte agile header (session, suite, epoch, sequence, file,
 offset, length), so the proxy can read metadata but never the file content.
 
-Each --rule is a JSON object and fires once:
+Each --rule is a JSON object or a key=value list such as
+action=flip,channel=data,direction=c2s,epoch=2,seq=1 and fires once:
   action     flip | replay | drop | reset
   channel    data | control
   direction  c2s (client to relay) | s2c (relay to client)
@@ -35,6 +36,16 @@ TAG = 16
 SUITES = {1: "AES-256-GCM", 2: "ChaCha20-Poly1305"}
 
 
+def parse_rule(text):
+    if text.lstrip().startswith("{"):
+        return json.loads(text)
+    rule = {}
+    for item in filter(None, text.split(",")):
+        key, value = item.split("=", 1)
+        rule[key.strip()] = int(value) if value.strip().lstrip("-").isdigit() else value.strip()
+    return rule
+
+
 def agile_header(payload):
     if len(payload) < HEADER + TAG or payload[16] not in SUITES:
         return None
@@ -47,7 +58,7 @@ class Proxy:
     def __init__(self, args):
         self.args = args
         self.ports = [int(p) for p in args.ports.split(",")]
-        self.rules = [dict(rule, fired=False) for rule in (json.loads(r) for r in args.rule)]
+        self.rules = [dict(rule, fired=False) for rule in map(parse_rule, args.rule)]
         self.data_started = False
         self.control_counts = {"c2s": 0, "s2c": 0}
         self.last_epoch = None

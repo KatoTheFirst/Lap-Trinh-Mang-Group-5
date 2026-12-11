@@ -1,18 +1,32 @@
-#Requires -Version 7.0
+﻿#Requires -Version 5.1
+# Runs on Windows PowerShell 5.1 and PowerShell 7. Keep this file UTF-8 with BOM.
 param(
     [Parameter(Mandatory)][string] $Binary,
     [string] $Benchmark,
+    [string] $Python = 'python',
     [switch] $Automatic
 )
 
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path -LiteralPath $Binary).Path
-$folder = [IO.Directory]::CreateTempSubdirectory('croc-agile-demo-')
+$folder = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('croc-agile-demo-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)))
 $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
 $previous = @{}
 $envNames = @('CROC_SECRET','CROC_CONFIG_DIR','SOCKS5_PROXY','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','UMAMI_URL','UMAMI_WEBSITE_ID','SITE_URL')
 foreach ($name in $envNames) {
     $previous[$name] = [Environment]::GetEnvironmentVariable($name)
+}
+
+function New-RandomBytes([int] $Count) {
+    $bytes = [byte[]]::new($Count)
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return ,$bytes
+}
+
+function New-Code {
+    return [BitConverter]::ToString((New-RandomBytes 2)).Replace('-', '') + '-' +
+        [BitConverter]::ToString((New-RandomBytes 12)).Replace('-', '')
 }
 
 function Pause-Demo([string] $Message) {
@@ -33,8 +47,42 @@ function Start-Croc([string] $Name, [string[]] $Command, [string] $WorkingDirect
         PassThru = $true
     }
     $child = Start-Process @params
+    # Windows PowerShell 5.1 reports ExitCode only if the handle is opened before exit.
+    $null = $child.Handle
     $processes.Add($child)
     return $child
+}
+
+function Wait-Listen([string] $HostName, [int] $Port, [Diagnostics.Process] $Owner) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($Owner.HasExited) { throw "Process for ${HostName}:$Port exited early. See logs in $($folder.FullName)" }
+        $client = [Net.Sockets.TcpClient]::new()
+        try { $client.Connect($HostName, $Port); return } catch { Start-Sleep -Milliseconds 100 } finally { $client.Dispose() }
+    }
+    throw "${HostName}:$Port is not ready"
+}
+
+# Every destination chunk must be the original bytes or still unwritten.
+function Measure-Chunks([string] $Source, [string] $Target) {
+    $result = [ordered]@{ Matching = 0; Empty = 0; Foreign = 0 }
+    if (-not (Test-Path -LiteralPath $Target)) { return [pscustomobject]$result }
+    $a = [IO.File]::OpenRead($Source)
+    $b = [IO.File]::Open($Target, 'Open', 'Read', 'ReadWrite')
+    try {
+        $x = [byte[]]::new(32768); $y = [byte[]]::new(32768); $zero = [byte[]]::new(32768)
+        while (($n = $a.Read($x, 0, $x.Length)) -gt 0) {
+            [Array]::Clear($y, 0, $y.Length)
+            [void]$b.Read($y, 0, $n)
+            $sy = [Convert]::ToBase64String($y, 0, $n)
+            if ([Convert]::ToBase64String($x, 0, $n) -ceq $sy) { $result.Matching++ }
+            elseif ([Convert]::ToBase64String($zero, 0, $n) -ceq $sy) { $result.Empty++ }
+            else { $result.Foreign++ }
+        }
+    } finally {
+        $a.Dispose(); $b.Dispose()
+    }
+    return [pscustomobject]$result
 }
 
 function Stop-Croc([Diagnostics.Process] $Child) {
@@ -52,8 +100,7 @@ function Join-Transfer([Diagnostics.Process] $Sender, [Diagnostics.Process] $Rec
 }
 
 function Start-Transfer([string] $Name, [int] $Interval, [switch] $Throttle, [switch] $DebugReceiver) {
-    $env:CROC_SECRET = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(2)) + '-' +
-        [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(12))
+    $env:CROC_SECRET = New-Code
     $limit = if ($Throttle) { @('--throttleUpload', '4M') } else { @() }
     $debug = if ($DebugReceiver) { @('--debug') } else { @() }
     $sender = Start-Croc "$Name-sender" ($common + $limit + @('--agile-chunks', "$Interval", 'send', '--no-local',
@@ -81,11 +128,16 @@ try {
     $out = [IO.Directory]::CreateDirectory((Join-Path $folder.FullName 'received')).FullName
     $source = Join-Path $folder.FullName 'fixture.bin'
     $target = Join-Path $out 'fixture.bin'
-    [IO.File]::WriteAllBytes($source, [Security.Cryptography.RandomNumberGenerator]::GetBytes(20000000))
+    [IO.File]::WriteAllBytes($source, (New-RandomBytes 20000000))
     $expected = (Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash
     $address = '127.0.0.1:19009'
-    $common = @('--relay', $address, '--relay6', '', '--agile', 'both', '--yes', '--overwrite',
+    $agileCommon = @('--relay6', '', '--agile', 'both', '--yes', '--overwrite',
         '--no-update-check', '--ignore-stdin', '--disable-clipboard', '--no-compress')
+    $common = @('--relay', $address) + $agileCommon
+    $proxyScript = Join-Path $PSScriptRoot 'tamper_proxy.py'
+    if (-not (Get-Command $Python -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $proxyScript)) {
+        throw "Python ('$Python') and scripts\tamper_proxy.py are required for the malicious relay step"
+    }
     $relay = Start-Croc 'relay' @('relay', '--host', '127.0.0.1', '--ports', '19009,19010') $folder.FullName
     $deadline = [DateTime]::UtcNow.AddSeconds(8)
     do {
@@ -103,6 +155,38 @@ try {
     Show-Result 'rotate'
     Remove-Item -LiteralPath $target
 
+    Pause-Demo 'Relay độc hại: proxy đứng giữa sender và relay, lật 1 bit trong chunk seq=1 của epoch 2.'
+    $mitmRelay = Start-Croc 'mitm-relay' @('relay', '--host', '127.0.0.2', '--ports', '19019,19020') $folder.FullName
+    Wait-Listen '127.0.0.2' 19019 $mitmRelay
+    $proxyArgs = @('-I', $proxyScript, '--listen', '127.0.0.1', '--target', '127.0.0.2', '--ports', '19019,19020',
+        '--rule', 'action=flip,channel=data,direction=c2s,epoch=2,seq=1')
+    $proxy = Start-Process -FilePath $Python -PassThru -WindowStyle Hidden -WorkingDirectory $folder.FullName `
+        -ArgumentList ($proxyArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) `
+        -RedirectStandardOutput (Join-Path $folder.FullName 'mitm-proxy.log') `
+        -RedirectStandardError (Join-Path $folder.FullName 'mitm-proxy.err.log')
+    $null = $proxy.Handle
+    $processes.Add($proxy)
+    Wait-Listen '127.0.0.1' 19019 $proxy
+    $tamperOut = [IO.Directory]::CreateDirectory((Join-Path $folder.FullName 'received-tamper')).FullName
+    $env:CROC_SECRET = New-Code
+    $sender = Start-Croc 'tamper-sender' (@('--relay', '127.0.0.1:19019') + $agileCommon + @('--agile-chunks', '4',
+        'send', '--no-local', '--transport', 'relay', '--no-multi', '--hash', 'highway', 'fixture.bin')) $folder.FullName
+    $receiver = Start-Croc 'tamper-receiver' (@('--relay', '127.0.0.2:19019', '--ip', '127.0.0.2:19019') +
+        $agileCommon + @('--out', $tamperOut)) $tamperOut
+    if (-not $receiver.WaitForExit(40000)) { throw "Receiver did not stop after tampering. See logs in $($folder.FullName)" }
+    [void]$sender.WaitForExit(40000)
+    Stop-Croc $proxy
+    Get-Content -LiteralPath (Join-Path $folder.FullName 'mitm-proxy.log') |
+        Select-String -Pattern '^\[relay-mitm\] (data header|FLIP)' | Select-Object -First 3 | ForEach-Object { $_.Line }
+    Get-Content -Raw -LiteralPath (Join-Path $folder.FullName 'tamper-receiver.stderr.log') |
+        Select-String -Pattern '\[agile\] rejected[^\r\n]+' -AllMatches | ForEach-Object { $_.Matches.Value }
+    if ($receiver.ExitCode -eq 0) { throw 'Receiver accepted a tampered transfer' }
+    $chunks = Measure-Chunks $source (Join-Path $tamperOut 'fixture.bin')
+    if ($chunks.Foreign -ne 0) { throw "Tampered bytes reached the destination file. See logs in $($folder.FullName)" }
+    Write-Host "Receiver từ chối (exit $($receiver.ExitCode)). Tệp đích: $($chunks.Matching) chunk khớp nguồn, $($chunks.Empty) chunk chưa ghi, $($chunks.Foreign) chunk bị giả mạo."
+    Stop-Croc $mitmRelay
+    Remove-Item -LiteralPath $tamperOut -Recurse -Force
+
     Pause-Demo 'Dừng sender giữa chừng, sau đó thử lại trên tệp nhận dở.'
     $sender, $receiver = Start-Transfer 'partial' 100 -Throttle
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -114,7 +198,7 @@ try {
                 [void]$inputFile.Seek(8000000, 'Begin')
                 $buffer = [byte[]]::new(4096)
                 [void]$inputFile.Read($buffer, 0, $buffer.Length)
-                $written = -not [Linq.Enumerable]::SequenceEqual[byte]($buffer, [byte[]]::new($buffer.Length))
+                $written = [Convert]::ToBase64String($buffer) -cne [Convert]::ToBase64String([byte[]]::new($buffer.Length))
             } finally {
                 $inputFile.Dispose()
             }
