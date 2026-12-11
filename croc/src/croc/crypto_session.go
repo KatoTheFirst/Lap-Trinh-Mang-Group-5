@@ -237,6 +237,7 @@ func (c *Client) awaitAgile(a *transferAttemptState, kind message.Type, want []b
 		}
 		return errors.New("agile acknowledgement mismatch")
 	case <-timer.C:
+		c.logAgile("timeout waiting for %s after %s; reconnecting with a new session", kind, agileTimeout)
 		return transferDisconnectError{err: fmt.Errorf("timeout waiting for %s", kind)}
 	case <-a.contextDone():
 		return context.Cause(a.ctx)
