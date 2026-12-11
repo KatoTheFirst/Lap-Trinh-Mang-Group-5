@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,8 +12,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/message"
 )
+
+func TestAgileControlWriteDisconnectIsRetryable(t *testing.T) {
+	local, remote := net.Pipe()
+	defer remote.Close()
+	client := &Client{Key: make([]byte, 32)}
+	client.setConnection(0, comm.New(local))
+	local.Close()
+	if err := client.sendAgileControl(cryptoUpdate, nil); !isTransferDisconnectError(err) {
+		t.Fatalf("expected reconnectable write failure, got %v", err)
+	}
+}
 
 func TestAgileRejectsInvalidUpdateAndAcknowledgement(t *testing.T) {
 	s := &agileSession{root: make([]byte, 32), mask: 3, interval: 2, events: make(chan message.Message, 1)}

@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"sync"
 	"time"
@@ -61,6 +63,15 @@ func (c *Client) logAgile(format string, args ...any) {
 	if !c.Options.Quiet {
 		fmt.Fprintf(os.Stderr, "[agile] "+format+"\n", args...)
 	}
+}
+
+func (c *Client) sendAgileControl(kind message.Type, payload []byte) error {
+	err := message.Send(c.connection(0), c.Key, message.Message{Type: kind, Bytes: payload})
+	var socketError *net.OpError
+	if errors.As(err, &socketError) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+		return transferDisconnectError{err: err}
+	}
+	return err
 }
 
 type agileSession struct {
@@ -239,7 +250,7 @@ func (c *Client) sealAgile(a *transferAttemptState, dst []byte, file uint32, off
 		if err := c.awaitAgile(a, drained, request); err != nil {
 			return nil, err
 		}
-		if err := message.Send(c.connection(0), c.Key, message.Message{Type: kind, Bytes: request}); err != nil {
+		if err := c.sendAgileControl(kind, request); err != nil {
 			return nil, err
 		}
 		digest := sha256.Sum256(request)
@@ -280,7 +291,7 @@ func (c *Client) agileWritten() error {
 	s.count++
 	if s.interval != 0 && s.count == s.interval {
 		_, _, request := s.boundary()
-		return message.Send(c.connection(0), c.Key, message.Message{Type: drained, Bytes: request})
+		return c.sendAgileControl(drained, request)
 	}
 	return nil
 }
@@ -311,7 +322,7 @@ func (c *Client) processAgileUpdate(m message.Message) error {
 		return err
 	}
 	digest := sha256.Sum256(request)
-	if err := message.Send(c.connection(0), c.Key, message.Message{Type: updateAck, Bytes: digest[:]}); err != nil {
+	if err := c.sendAgileControl(updateAck, digest[:]); err != nil {
 		return err
 	}
 	c.logAgile("%s verified epoch=%d suite=%s chunks=%d ACK sent",
