@@ -2,6 +2,7 @@ package croc
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"net"
@@ -24,6 +25,15 @@ func TestAgileControlWriteDisconnectIsRetryable(t *testing.T) {
 	local.Close()
 	if err := client.sendAgileControl(cryptoUpdate, nil); !isTransferDisconnectError(err) {
 		t.Fatalf("expected reconnectable write failure, got %v", err)
+	}
+}
+
+func TestAgileCancelledWaitPreservesDisconnect(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(transferDisconnectError{err: net.ErrClosed})
+	client := &Client{agile: &agileSession{events: make(chan message.Message)}}
+	if err := client.awaitAgile(&transferAttemptState{ctx: ctx}, updateAck, nil); !isTransferDisconnectError(err) {
+		t.Fatalf("expected the original disconnect, got %v", err)
 	}
 }
 

@@ -2,6 +2,7 @@ package croc
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -238,7 +239,7 @@ func (c *Client) awaitAgile(a *transferAttemptState, kind message.Type, want []b
 	case <-timer.C:
 		return transferDisconnectError{err: fmt.Errorf("timeout waiting for %s", kind)}
 	case <-a.contextDone():
-		return errors.New("agile transfer interrupted")
+		return context.Cause(a.ctx)
 	}
 }
 
