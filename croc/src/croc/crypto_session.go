@@ -45,6 +45,17 @@ func agileMask(policy string) (byte, error) {
 	}
 }
 
+func agileSuiteName(suite byte) string {
+	switch suite {
+	case crypt.SuiteAES:
+		return "AES-256-GCM"
+	case crypt.SuiteChaCha:
+		return "ChaCha20-Poly1305"
+	default:
+		return "AES-256-GCM+ChaCha20-Poly1305"
+	}
+}
+
 type agileSession struct {
 	root, rxKey             []byte
 	rxSeq                   uint64 // control reader only
@@ -176,6 +187,8 @@ func (c *Client) negotiateAgile(root []byte) error {
 	}
 	c.Key, c.agile = tx, s
 	conn.EnableOrderedControl()
+	log.Infof("[agile] session=%x epoch=1 suite=%s allowed=%s interval=%d chunks",
+		s.id[:4], agileSuiteName(initial), agileSuiteName(s.mask), s.interval)
 	return nil
 }
 
@@ -229,7 +242,8 @@ func (c *Client) sealAgile(a *transferAttemptState, dst []byte, file uint32, off
 		if err := s.install(s.number+1, next); err != nil {
 			return nil, err
 		}
-		log.Debugf("agile update complete epoch=%d suite=%d pause_us=%d", s.number, s.suite, time.Since(started).Microseconds())
+		log.Infof("[agile] %s ACK OK epoch=%d suite=%s chunks=%d pause_us=%d",
+			kind, s.number, agileSuiteName(s.suite), s.interval, time.Since(started).Microseconds())
 	}
 	data, err := s.epoch.Seal(dst, file, off, n, plain)
 	if err == nil {
@@ -245,7 +259,11 @@ func (c *Client) openAgile(frame []byte, file uint32) ([]byte, uint64, uint32, e
 	if s.interval != 0 && s.count >= s.interval {
 		return nil, 0, 0, errors.New("agile epoch awaiting update")
 	}
-	return s.epoch.Open(frame, file)
+	data, offset, length, err := s.epoch.Open(frame, file)
+	if err != nil {
+		log.Infof("[agile] rejected frame in epoch=%d: %v", s.number, err)
+	}
+	return data, offset, length, err
 }
 
 func (c *Client) agileWritten() error {
@@ -286,5 +304,10 @@ func (c *Client) processAgileUpdate(m message.Message) error {
 		return err
 	}
 	digest := sha256.Sum256(request)
-	return message.Send(c.connection(0), c.Key, message.Message{Type: updateAck, Bytes: digest[:]})
+	if err := message.Send(c.connection(0), c.Key, message.Message{Type: updateAck, Bytes: digest[:]}); err != nil {
+		return err
+	}
+	log.Infof("[agile] %s verified epoch=%d suite=%s chunks=%d ACK sent",
+		kind, s.number, agileSuiteName(s.suite), s.interval)
+	return nil
 }

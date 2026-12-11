@@ -6,6 +6,8 @@
 
 Từ thư mục chứa go.mod, dùng Go 1.27.4 để build.
 
+Trên Windows, thêm thư mục `bin` của Go 1.27.4 vào PATH của cửa sổ PowerShell. Nếu chạy `go test -race`, đặt `CGO_ENABLED=1` và `CC=C:\msys64\ucrt64\bin\gcc.exe` khi dùng MSYS2 UCRT64. Kiểm tra `gcc -dumpmachine` trả về `x86_64-w64-mingw32`.
+
 ```powershell
 go build -tags croc_no_tailcat -o croc-agile.exe .
 ```
@@ -19,7 +21,7 @@ Mở ba cửa sổ PowerShell trong thư mục chứa binary. Chuẩn bị `samp
 Trong cửa sổ thứ hai, chạy Sender và lấy code do croc hiển thị.
 
 ```powershell
-.\croc-agile.exe --relay 127.0.0.1:19009 --disable-clipboard --agile both --agile-chunks 2 send --no-local sample.bin
+.\croc-agile.exe --relay 127.0.0.1:19009 --relay6 "" --no-update-check --disable-clipboard --agile both --agile-chunks 2 send --no-local --transport relay sample.bin
 ```
 
 Trong cửa sổ thứ ba, nhập code đó và nhận file vào thư mục riêng.
@@ -27,12 +29,14 @@ Trong cửa sổ thứ ba, nhập code đó và nhận file vào thư mục riê
 ```powershell
 New-Item -ItemType Directory -Force received | Out-Null
 $env:CROC_SECRET = Read-Host 'Code tu Sender'
-.\croc-agile.exe --relay 127.0.0.1:19009 --agile both --out received --yes
+.\croc-agile.exe --relay 127.0.0.1:19009 --relay6 "" --ip 127.0.0.1:19009 --no-update-check --disable-clipboard --agile both --out received --yes
 Remove-Item Env:CROC_SECRET
 Get-FileHash -Algorithm SHA256 sample.bin, received/sample.bin
 ```
 
 Chọn `aes` hoặc `chacha` để chỉ cho phép một thuật toán. Chọn `both` để cho phép cả hai. Sender đặt ngưỡng bằng `--agile-chunks` (mặc định 100, giá trị 0 dùng cho đối chứng). Với hai suite chung, hai bên bắt đầu bằng AES và luân phiên suite ở mỗi epoch. Với một suite chung, mỗi epoch chỉ thay khóa. Dòng debug `agile epoch=… suite=…` dùng mã 1 cho AES-256-GCM và 2 cho ChaCha20-Poly1305.
+
+Receiver cũng cần bật `--agile`. Các dòng `[agile]` hiển thị tên thuật toán, số epoch, ngưỡng chunk và trạng thái ACK ở mức log mặc định.
 
 ## Thương lượng và dẫn xuất khóa
 
