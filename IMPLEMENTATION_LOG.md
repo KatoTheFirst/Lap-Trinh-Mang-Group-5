@@ -50,3 +50,11 @@ Thông lượng trung vị của ba lượt, đơn vị MB/s thập phân, trên
 
 Kết quả hiệu năng chỉ mô tả máy lab. Một số lượt trùng thời gian build/test. Benchmark 27 lượt dùng bản trước các chỉnh sửa log độ trễ, timeout và CLI được ghi ở trên. Để trích dẫn số liệu chính thức cho bản nộp, chạy lại script trên máy rảnh với binary nghiệm thu và lưu một CSV mới. Khi tiếp tục phần trình bày, dùng sơ đồ trong croc/AGILE_PROTOCOL.md, chạy demo ba terminal, quay video và tổng hợp báo cáo cuối kỳ.
 Đang xuất bản snapshot commit 9efc687 vào thư mục croc/ trên repo GitHub của nhóm, kèm nhật ký và benchmark.csv. Repo đích bắt đầu ở commit 8bcf3c8.
+
+## Cập nhật ngày 11/12/2026
+
+- Sửa các lỗi sau: thông báo không có suite chung bị báo nhầm thành `password mismatch`; lệnh nhận in ra thiếu `--agile`; mất socket hoặc chờ ACK quá hạn trong lúc đổi epoch nay dẫn tới reconnect với session mới. Thêm các dòng log `[agile]` (epoch, thuật toán, ACK, từ chối, timeout).
+- Thêm `croc/scripts/tamper_proxy.py` (relay độc hại) và `croc/scripts/agile_tamper_check.py` (12 kịch bản đầu-cuối).
+- `croc/scripts/demo.ps1` nay có bước relay độc hại và chạy được trên Windows PowerShell 5.1.
+- Benchmark mới đo đủ 100 MB, 1 GB và 5 GB, mỗi tổ hợp 5 lượt, có lưu log. Kết quả ở `benchmark.csv`. Bảng số ngày 02/12 ở trên không còn dùng; CSV cũ được giữ ở `benchmark-2026-12-02-superseded.csv`.
+- Kết quả đầy đủ xem ở `TEST_RESULTS.md`.

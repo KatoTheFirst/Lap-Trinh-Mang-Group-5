@@ -34,7 +34,7 @@ Remove-Item Env:CROC_SECRET
 Get-FileHash -Algorithm SHA256 sample.bin, received/sample.bin
 ```
 
-Chọn `aes` hoặc `chacha` để chỉ cho phép một thuật toán. Chọn `both` để cho phép cả hai. Sender đặt ngưỡng bằng `--agile-chunks` (mặc định 100, giá trị 0 dùng cho đối chứng). Với hai suite chung, hai bên bắt đầu bằng AES và luân phiên suite ở mỗi epoch. Với một suite chung, mỗi epoch chỉ thay khóa. Dòng debug `agile epoch=… suite=…` dùng mã 1 cho AES-256-GCM và 2 cho ChaCha20-Poly1305.
+Chọn `aes` hoặc `chacha` để chỉ cho phép một thuật toán. Chọn `both` để cho phép cả hai. Sender đặt ngưỡng bằng `--agile-chunks` (mặc định 100, giá trị 0 dùng cho đối chứng). Với hai suite chung, hai bên bắt đầu bằng AES và luân phiên suite ở mỗi epoch. Với một suite chung, mỗi epoch chỉ thay khóa. Dòng `[agile]` in tên thuật toán. Dòng debug `agile epoch=… suite=…` dùng mã 1 cho AES-256-GCM và 2 cho ChaCha20-Poly1305, đúng với byte suite trong header frame.
 
 Receiver cũng cần bật `--agile`. Các dòng `[agile]` hiển thị tên thuật toán, số epoch, ngưỡng chunk và trạng thái ACK ở mức log mặc định.
 
@@ -79,6 +79,10 @@ Header 45 byte là AAD. Nonce 12 byte gồm bốn byte 0 và sequence big-endian
 
 ## Phạm vi đánh giá
 
-Các test `TestAgile` bao phủ luân chuyển suite, đổi khóa cùng suite, từ chối chính sách không tương thích, sửa frame, phát lại, ACK sai/mất và reconnect qua relay tự quản. Script `scripts/agile_benchmark.py` so sánh các CLI trên cùng relay với SHA-256 độc lập. CPU và peak working set trên Windows được lấy riêng cho Sender và Receiver. Phép đo thời gian bao gồm khởi động tiến trình và handshake.
+Các test `TestAgile` bao phủ luân chuyển suite, đổi khóa cùng suite, từ chối chính sách không tương thích, sửa frame, phát lại, ACK sai/mất và reconnect qua relay tự quản.
+
+`scripts/tamper_proxy.py` đóng vai relay độc hại, đứng giữa client và relay croc gốc. Nó đọc header frame dữ liệu ở dạng rõ, và có thể sửa, phát lại, bỏ hoặc reset từng frame. `scripts/agile_tamper_check.py` dùng proxy này chạy 12 kịch bản đầu-cuối bằng CLI thật. Sau mỗi kịch bản, script kiểm tra từng chunk của tệp đích: mỗi chunk phải khớp nguồn hoặc còn trống. Khi chờ ACK quá 15 giây, sender in `[agile] timeout waiting for …` rồi kết nối lại với session mới.
+
+Script `scripts/agile_benchmark.py` so sánh các CLI trên cùng relay với SHA-256 độc lập. CPU và peak working set trên Windows được lấy riêng cho Sender và Receiver. Phép đo thời gian bao gồm khởi động tiến trình và handshake.
 
 Giới hạn bảo mật chính là bí mật gốc của phiên. Người có bí mật này có thể dẫn xuất mọi khóa epoch của phiên. Relay vẫn quan sát được kích thước và thời điểm, có thể ngắt truyền. Giao thức đang ở mức thử nghiệm học thuật.

@@ -1,20 +1,44 @@
-# Chạy thử Crypto-Agile trên Windows
+# Chạy demo Crypto-Agile trên Windows
 
-Mở PowerShell 7 trong thư mục `croc` của repo. Dùng Go 1.27.4 để build.
+Cần có Windows PowerShell 5.1 hoặc PowerShell 7, Python 3 (chỉ dùng thư viện chuẩn) và Go 1.27.4 để build. Mọi tiến trình chỉ lắng nghe trên loopback (127.0.0.1 và 127.0.0.2), nên không phải mở firewall.
+
+## Build và chạy
+
+Mở PowerShell trong thư mục `croc` của repo:
 
 ```powershell
 go build -tags croc_no_tailcat -o croc-agile.exe .
-pwsh -NoProfile -File .\scripts\demo.ps1 -Binary .\croc-agile.exe
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\demo.ps1 -Binary .\croc-agile.exe -Benchmark ..\benchmark.csv
 ```
 
-Script chạy qua relay loopback 127.0.0.1 với cổng control 19009 và cổng data 19010. Nếu Windows hiện hộp thoại firewall, chọn **Cancel**. Dùng `-Automatic` khi tổng duyệt và `-Benchmark <đường-dẫn-CSV>` để in kết quả đo. Kiểm tra cột `Runs` trước khi trích dẫn số liệu.
+Script dừng chờ Enter trước mỗi bước để người trình bày giải thích. Các tùy chọn:
 
-1. Nhấn Enter để gửi tệp 20 MB. Dòng `[agile]` phải cho thấy epoch 1 dùng AES-256-GCM, epoch 2 dùng ChaCha20-Poly1305 và sender nhận ACK. Kiểm tra SHA-256 đã khớp.
-2. Nhấn Enter để dừng sender giữa chừng và gửi lại vào cùng thư mục. Kiểm tra phiên mới bắt đầu ở epoch 1, bên nhận yêu cầu lại ít hơn 611 chunk và SHA-256 khớp.
-3. Chạy các kiểm thử xác thực bằng dữ liệu tổng hợp bên dưới để trình bày việc từ chối bản ghi hay frame không hợp lệ. Đây là kiểm thử mức hàm. Kịch bản relay sửa thông điệp trong §7.2 cần bằng chứng CLI riêng.
+- `-Automatic`: chạy một mạch, dùng khi tổng duyệt (khoảng 10 giây).
+- `-Python <đường dẫn python.exe>`: dùng khi `python` không có trên PATH.
+
+Nếu Windows hiện hộp thoại firewall, chọn **Cancel**.
+
+## Các bước (theo §7.2 của tài liệu đề tài)
+
+1. **Đổi thuật toán ngay trong phiên.** Tệp 20 MB, ngưỡng 100 chunk, nên có 7 epoch. Các dòng `[agile]` cho thấy epoch 1 dùng AES-256-GCM, epoch 2 dùng ChaCha20-Poly1305, rồi luân phiên. Mỗi lần đổi đều có `ACK OK`. Kết thúc bằng `SHA-256 khớp`.
+2. **Relay độc hại.** Script dựng relay thật ở 127.0.0.2 và `scripts/tamper_proxy.py` ở 127.0.0.1. Sender đi qua proxy, receiver nối thẳng tới relay.
+   - Proxy in header frame ở dạng rõ (epoch, suite, offset). Relay thấy metadata, còn nội dung là ciphertext.
+   - Proxy lật 1 bit trong chunk seq=1 của epoch 2.
+   - Receiver in `[agile] rejected frame in epoch=2: … message authentication failed` rồi dừng.
+   - Script kiểm tra từng chunk của tệp đích và in: `5 chunk khớp nguồn, 606 chunk chưa ghi, 0 chunk bị giả mạo`.
+3. **Ngắt rồi resume.** Script dừng sender giữa chừng rồi gửi lại vào cùng thư mục. Phiên mới chạy PAKE lại, có session mới và bắt đầu từ epoch 1. Receiver chỉ yêu cầu lại khoảng 360/611 chunk. SHA-256 khớp.
+4. **Bảng benchmark**: thông lượng trung vị lấy từ `benchmark.csv`.
+
+## Bộ kịch bản tấn công đầy đủ
+
+`scripts/agile_tamper_check.py` chạy 12 kịch bản: sửa ciphertext; sửa trường suite, epoch, offset hoặc length trong header; phát lại frame dữ liệu; sửa hoặc phát lại CRYPTO_UPDATE; bỏ ACK; reset kết nối control hoặc data.
 
 ```powershell
-go test -tags croc_no_tailcat ./src/crypt ./src/croc -run 'TestAgileFrame|TestAgileControlRecordAuthentication|TestAgileRejectsInvalidUpdateAndAcknowledgement|TestAgileLostACKTimesOut' -count=1 -v
+python -I .\scripts\agile_tamper_check.py --agile .\croc-agile.exe --evidence ..\tamper-evidence --rounds 3
 ```
 
-Nếu script dừng, đọc thư mục log được in trong lỗi. Khi hai cổng đã có tiến trình dùng, chọn cặp cổng loopback khác và chạy ba terminal theo [đặc tả và lệnh mẫu](croc/AGILE_PROTOCOL.md). Bên nhận cần bật `--agile`; hai bên cần ít nhất một thuật toán chung.
+## Khi gặp sự cố
+
+- Lỗi `relay connection failed: … EOF` ngay lúc bắt đầu: hiếm gặp (1/44 lượt trong kiểm thử). Lỗi xảy ra ở bước bắt tay với relay, trước khi lớp agile chạy. Chạy lại là được.
+- Cổng 19009, 19010, 19019 hoặc 19020 đang bận: tắt tiến trình croc cũ bằng `Get-Process croc-agile | Stop-Process`.
+- Có thể chạy tay bằng ba terminal theo [AGILE_PROTOCOL.md](croc/AGILE_PROTOCOL.md). Receiver cũng phải bật `--agile`.
