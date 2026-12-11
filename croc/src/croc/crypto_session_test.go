@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,11 +140,18 @@ func TestAgileTransfer(t *testing.T) {
 			go func() { results <- s.Send(files, dirs, total) }()
 			go func() { results <- r.Receive() }()
 			timeout := time.After(25 * time.Second)
+			missingFeature := false
 			for range 2 {
 				select {
 				case err := <-results:
 					if (err != nil) != tt.fail {
 						t.Fatalf("transfer result: %v", err)
+					}
+					if tt.name == "no_common" && (err == nil || !strings.Contains(err.Error(), noCommonAgileSuite)) {
+						t.Fatalf("expected an explicit suite mismatch: %v", err)
+					}
+					if err != nil && strings.Contains(err.Error(), "enable --agile on both endpoints") {
+						missingFeature = true
 					}
 				case <-timeout:
 					t.Fatal("transfer timed out")
@@ -151,6 +159,9 @@ func TestAgileTransfer(t *testing.T) {
 			}
 			got, err := os.ReadFile(filepath.Join(out, "fixture.bin"))
 			if tt.fail {
+				if tt.name == "legacy" && !missingFeature {
+					t.Fatal("missing guidance to enable agile")
+				}
 				if !os.IsNotExist(err) {
 					t.Fatal("unexpected output file")
 				}

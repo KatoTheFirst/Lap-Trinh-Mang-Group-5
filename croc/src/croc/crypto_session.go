@@ -16,6 +16,7 @@ import (
 
 const agileFeature = "crypto-agile-v1"
 const agileTimeout = 15 * time.Second
+const noCommonAgileSuite = "no common agile suite"
 const (
 	offer         message.Type = "agile-offer-v1"
 	selectSuites  message.Type = "agile-select-v1"
@@ -25,6 +26,11 @@ const (
 	cryptoUpdate  message.Type = "agile-crypto-update-v1"
 	updateAck     message.Type = "agile-update-ack-v1"
 )
+
+type agileNegotiationError struct{ err error }
+
+func (e agileNegotiationError) Error() string { return "agile negotiation: " + e.err.Error() }
+func (e agileNegotiationError) Unwrap() error { return e.err }
 
 func agileMask(policy string) (byte, error) {
 	switch policy {
@@ -98,6 +104,9 @@ func (c *Client) negotiateAgile(root []byte) error {
 			if err != nil {
 				return nil, err
 			}
+			if m.Type == message.TypeError && m.Message == noCommonAgileSuite {
+				return nil, errors.New(noCommonAgileSuite)
+			}
 			if m.Type != kind {
 				return nil, fmt.Errorf("expected %s during negotiation", kind)
 			}
@@ -139,7 +148,9 @@ func (c *Client) negotiateAgile(root []byte) error {
 		}
 		params[17] = params[16] & mask
 		if params[17] == 0 {
-			return errors.New("no common agile suite")
+			// Report the rejection with the authenticated negotiation key.
+			_ = message.Send(conn, tx, message.Message{Type: message.TypeError, Message: noCommonAgileSuite})
+			return errors.New(noCommonAgileSuite)
 		}
 		if binary.BigEndian.Uint32(params[18:]) > 1<<24 {
 			return errors.New("invalid agile update interval")

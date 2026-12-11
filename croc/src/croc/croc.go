@@ -1746,6 +1746,9 @@ func isFatalSenderRouteError(err error) bool {
 	if err == nil {
 		return false
 	}
+	if _, ok := errors.AsType[agileNegotiationError](err); ok {
+		return true
+	}
 	errString := err.Error()
 	return strings.Contains(errString, "refusing files") ||
 		strings.Contains(errString, "bad password") ||
@@ -2527,7 +2530,7 @@ controlLoop:
 		}
 		fmt.Fprint(os.Stderr, "\n")
 	}
-	if err != nil && strings.Contains(err.Error(), "pake not successful") {
+	if _, ok := errors.AsType[pakeHandshakeError](err); ok {
 		log.Debugf("pake error: %s", err.Error())
 		err = fmt.Errorf("password mismatch")
 	}
@@ -2847,7 +2850,7 @@ func (c *Client) processMessagePake(m message.Message, attempt *transferAttemptS
 	}
 	c.tailcat.peerCapable = supportsFeature(m.Features, tailcatFeature)
 	if c.Options.AgilePolicy != "" && !supportsFeature(m.Features, agileFeature) {
-		return errors.New("peer does not advertise required crypto-agile-v1")
+		return agileNegotiationError{err: errors.New("peer does not advertise required crypto-agile-v1; use a compatible croc client and enable --agile on both endpoints")}
 	}
 	c.tailcat.peerRequired = supportsFeature(m.Features, tailcatRequiredFeature)
 	c.peerInlineMetadata = supportsFeature(m.Features, inlinePeerMetadataFeature)
@@ -2982,7 +2985,7 @@ func (c *Client) processMessagePakeConfirm(m message.Message, attempt *transferA
 	c.Key = append([]byte(nil), c.pakeKeys.EncryptionKey...)
 	if c.Options.AgilePolicy != "" {
 		if err := c.negotiateAgile(c.Key); err != nil {
-			return pakeHandshakeError{err: err}
+			return agileNegotiationError{err: err}
 		}
 	} else {
 		dataAEAD, err := crypt.NewAESGCM(c.Key)
