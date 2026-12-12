@@ -180,6 +180,10 @@ try {
         Select-String -Pattern '^\[relay-mitm\] (data header|FLIP)' | Select-Object -First 3 | ForEach-Object { $_.Line }
     Get-Content -Raw -LiteralPath (Join-Path $folder.FullName 'tamper-receiver.stderr.log') |
         Select-String -Pattern '\[agile\] rejected[^\r\n]+' -AllMatches | ForEach-Object { $_.Matches.Value }
+    'stdout', 'stderr' | ForEach-Object { Join-Path $folder.FullName "tamper-sender.$_.log" } |
+        Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-Content -Raw -LiteralPath $_ } |
+        Select-String -Pattern 'peer error: agile[^\r\n]+' -AllMatches | Select-Object -First 1 |
+        ForEach-Object { "Sender: $($_.Matches[0].Value)" }
     if ($receiver.ExitCode -eq 0) { throw 'Receiver accepted a tampered transfer' }
     $chunks = Measure-Chunks $source (Join-Path $tamperOut 'fixture.bin')
     if ($chunks.Foreign -ne 0) { throw "Tampered bytes reached the destination file. See logs in $($folder.FullName)" }

@@ -75,7 +75,7 @@ Mốc gồm session ID, epoch cũ, số chunk trong epoch cũ, epoch mới và s
 | Offset chưa nén | 8 |
 | Độ dài dữ liệu file chưa nén | 4 |
 
-Header 45 byte là AAD. Nonce 12 byte gồm bốn byte 0 và sequence big-endian. Sau header là payload croc (có thể nén) và tag 16 byte. Receiver giới hạn kích thước frame trước khi cấp phát, xác thực sequence và AEAD, kiểm tra offset, độ dài và phạm vi file trước khi ghi. Mỗi khóa được phép tối đa 2²⁴ frame trong bản thử nghiệm. Phần bao mật mã tăng 33 byte mỗi frame so với baseline (45 byte header thay cho 12 byte nonce, cùng tag 16 byte). Chi phí này chưa gồm lưu lượng điều khiển hoặc TCP.
+Header 45 byte là AAD. Nonce 12 byte gồm bốn byte 0 và sequence big-endian. Sau header là payload croc (có thể nén) và tag 16 byte. Receiver giới hạn kích thước frame trước khi cấp phát, xác thực sequence và AEAD, kiểm tra offset, độ dài và phạm vi file trước khi ghi. Khi từ chối một frame, receiver gửi cho sender một bản ghi điều khiển kiểu lỗi nêu epoch và lý do, rồi mới đóng kết nối. Bản ghi này được xác thực và đánh số như mọi bản ghi điều khiển khác. Mỗi khóa được phép tối đa 2²⁴ frame trong bản thử nghiệm. Phần bao mật mã tăng 33 byte mỗi frame so với baseline (45 byte header thay cho 12 byte nonce, cùng tag 16 byte). Chi phí này chưa gồm lưu lượng điều khiển hoặc TCP.
 
 ## Phạm vi đánh giá
 
