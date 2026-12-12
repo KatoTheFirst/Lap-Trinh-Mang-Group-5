@@ -78,7 +78,7 @@ def chunk_audit(source, target):
     return {"exists": True, "matching_chunks": good, "zero_chunks": zero, "foreign_chunks": foreign}
 
 
-def run_case(exe, name, rules, root, evidence, env, ports):
+def run_case(exe, name, rules, root, evidence, env, ports, agile=True):
     logs = evidence / name
     logs.mkdir(parents=True, exist_ok=True)
     source = root / "fixture.bin"
@@ -92,8 +92,8 @@ def run_case(exe, name, rules, root, evidence, env, ports):
                              creationflags=subprocess.CREATE_NO_WINDOW)
     secret = secrets.token_hex(2) + "-" + secrets.token_hex(12)
     common = ["--relay6", "", "--no-update-check", "--yes", "--overwrite", "--ignore-stdin",
-              "--disable-clipboard", "--no-compress", "--agile", "both"]
-    tx_cmd = [exe, "--relay", f"127.0.0.1:{ports[0]}", *common, "--agile-chunks", "4",
+              "--disable-clipboard", "--no-compress", *(["--agile", "both"] if agile else [])]
+    tx_cmd = [exe, "--relay", f"127.0.0.1:{ports[0]}", *common, *(["--agile-chunks", "4"] if agile else []),
               "send", "--no-local", "--transport", "relay", "--no-multi", "--hash", "highway", source.name]
     rx_cmd = [exe, "--relay", f"127.0.0.2:{ports[0]}", "--ip", f"127.0.0.2:{ports[0]}", *common, "--out", str(out)]
     try:
@@ -161,7 +161,11 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--only", nargs="*")
     parser.add_argument("--size", type=int, default=4 * 1024 * 1024)
+    parser.add_argument("--no-agile", action="store_true",
+                        help="run the clients without agile flags, e.g. upstream croc with --only D1")
     args = parser.parse_args()
+    if args.no_agile and set(args.only or SCENARIOS) != {"D1"}:
+        parser.error("--no-agile only applies to the D1 passthrough scenario")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     exe = str(args.agile.resolve(strict=True))
     args.evidence.mkdir(parents=True, exist_ok=True)
@@ -175,14 +179,15 @@ def main():
         (root / "config").mkdir()
         (root / "fixture.bin").write_bytes(os.urandom(args.size))
         relay = subprocess.Popen([exe, "--debug", "relay", "--host", "127.0.0.2", "--ports", ",".join(map(str, ports)),
-                                  "--source-join-limit", "256"], env=env, cwd=root,
+                                  "--source-join-limit", "4096"], env=env, cwd=root,
                                  stdout=(args.evidence / "relay.log").open("wb"), stderr=subprocess.STDOUT,
                                  creationflags=subprocess.CREATE_NO_WINDOW)
         try:
             wait_port("127.0.0.2", ports[0], relay)
             for name in args.only or SCENARIOS:
                 for i in range(1, args.rounds + 1):
-                    r = run_case(exe, f"{name}-{i}", SCENARIOS[name][1], root, args.evidence, env, ports)
+                    r = run_case(exe, f"{name}-{i}", SCENARIOS[name][1], root, args.evidence, env, ports,
+                                 agile=not args.no_agile)
                     r["pass"] = judge(r)
                     results.append(r)
                     print(f"{r['scenario']:7} pass={r['pass']} exit={r['exit']} sha={r['sha256_match']} "

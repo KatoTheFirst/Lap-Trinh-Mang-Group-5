@@ -178,7 +178,10 @@ class Proxy:
             self.record(conn=conn, channel=channel, event="connect-failed", error=str(e))
             client_writer.close()
             return
-        self.record(conn=conn, channel=channel, event="open", port=port)
+        # The relay logs peers by address, so record the proxy's upstream port.
+        self.record(conn=conn, channel=channel, event="open", port=port,
+                    client=client_writer.get_extra_info("peername")[1],
+                    upstream=relay_writer.get_extra_info("sockname")[1])
         peers = (client_writer, relay_writer)
         tasks = [
             asyncio.create_task(self.pump(conn, channel, "c2s", client_reader, relay_writer, peers)),
