@@ -20,6 +20,7 @@ import (
 
 const agileFeature = "crypto-agile-v1"
 const agileTimeout = 15 * time.Second
+const agileRejectionNoticeTimeout = 250 * time.Millisecond
 const noCommonAgileSuite = "no common agile suite"
 const (
 	offer         message.Type = "agile-offer-v1"
@@ -277,13 +278,43 @@ func (c *Client) openAgile(frame []byte, file uint32) ([]byte, uint64, uint32, e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.interval != 0 && s.count >= s.interval {
-		return nil, 0, 0, errors.New("agile epoch awaiting update")
+		err := errors.New("agile epoch awaiting update")
+		c.notifyAgileRejection(s.number, err)
+		return nil, 0, 0, err
 	}
 	data, offset, length, err := s.epoch.Open(frame, file)
 	if err != nil {
 		c.logAgile("rejected frame in epoch=%d: %v", s.number, err)
+		c.notifyAgileRejection(s.number, err)
 	}
 	return data, offset, length, err
+}
+
+// notifyAgileRejection tells the sender why the receiver is stopping before
+// the attempt closes its connections. The notice is an ordinary control record,
+// so it is authenticated and numbered like DRAINED and UPDATE_ACK. Delivery is
+// best effort and bounded; the local error is reported either way.
+func (c *Client) notifyAgileRejection(epoch uint32, reason error) {
+	control, key := c.connection(0), c.Key
+	if control == nil || key == nil {
+		return
+	}
+	notice := message.Message{
+		Type:    message.TypeError,
+		Message: fmt.Sprintf("agile: receiver rejected data frame in epoch %d: %v", epoch, reason),
+	}
+	sent := make(chan error, 1)
+	go func() { sent <- message.Send(control, key, notice) }()
+	timer := time.NewTimer(agileRejectionNoticeTimeout)
+	defer timer.Stop()
+	select {
+	case err := <-sent:
+		if err != nil {
+			log.Debugf("could not send agile rejection notice: %v", err)
+		}
+	case <-timer.C:
+		log.Debug("agile rejection notice still pending; closing the attempt")
+	}
 }
 
 func (c *Client) agileWritten() error {

@@ -94,6 +94,59 @@ func TestAgileControlRecordAuthentication(t *testing.T) {
 	}
 }
 
+func TestAgileRejectedFrameNotifiesSender(t *testing.T) {
+	session := func() *agileSession {
+		s := &agileSession{root: bytes.Repeat([]byte{3}, 32), mask: 3, interval: 4, events: make(chan message.Message, 1)}
+		if err := s.install(1, 1); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	plain := []byte("chunk payload")
+	frame, err := session().epoch.Seal(nil, 0, 0, uint32(len(plain)), plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame[len(frame)-1] ^= 1
+
+	local, remote := net.Pipe()
+	defer local.Close()
+	defer remote.Close()
+	key := bytes.Repeat([]byte{7}, 32)
+	control := comm.New(local)
+	control.EnableOrderedControl()
+	receiver := &Client{Key: key, agile: session(), Options: Options{Quiet: true}}
+	receiver.setConnection(0, control)
+	notices := make(chan message.Message, 1)
+	go func() {
+		defer close(notices)
+		wire, err := comm.New(remote).Receive()
+		if err != nil {
+			return
+		}
+		recordKey, err := message.ControlRecordKey(key, 1)
+		if err != nil {
+			return
+		}
+		if m, err := message.Decode(recordKey, wire); err == nil {
+			notices <- m
+		}
+	}()
+	if _, _, _, err := receiver.openAgile(frame, 0); err == nil {
+		t.Fatal("accepted a changed frame")
+	}
+	select {
+	case m, ok := <-notices:
+		if !ok || m.Type != message.TypeError ||
+			!strings.Contains(m.Message, "receiver rejected data frame in epoch 1") ||
+			!strings.Contains(m.Message, "authentication failed") {
+			t.Fatalf("unexpected rejection notice: %+v", m)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("sender was not notified")
+	}
+}
+
 func TestAgileLostACKTimesOut(t *testing.T) {
 	if testing.Short() {
 		t.Skip("exercises the real protocol timeout")
