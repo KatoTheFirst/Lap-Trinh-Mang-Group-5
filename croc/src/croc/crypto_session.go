@@ -209,6 +209,7 @@ func (c *Client) negotiateAgile(root []byte) error {
 	conn.EnableOrderedControl()
 	c.logAgile("session=%x epoch=1 suite=%s allowed=%s interval=%d chunks",
 		s.id[:4], agileSuiteName(initial), agileSuiteName(s.mask), s.interval)
+	c.observeAgileEpoch(s, 0)
 	return nil
 }
 
@@ -263,8 +264,10 @@ func (c *Client) sealAgile(a *transferAttemptState, dst []byte, file uint32, off
 		if err := s.install(s.number+1, next); err != nil {
 			return nil, err
 		}
+		pause := time.Since(started)
 		c.logAgile("%s ACK OK epoch=%d suite=%s chunks=%d pause_us=%d",
-			kind, s.number, agileSuiteName(s.suite), s.interval, time.Since(started).Microseconds())
+			kind, s.number, agileSuiteName(s.suite), s.interval, pause.Microseconds())
+		c.observeAgileEpoch(s, pause)
 	}
 	data, err := s.epoch.Seal(dst, file, off, n, plain)
 	if err == nil {
@@ -360,5 +363,6 @@ func (c *Client) processAgileUpdate(m message.Message) error {
 	}
 	c.logAgile("%s verified epoch=%d suite=%s chunks=%d ACK sent",
 		kind, s.number, agileSuiteName(s.suite), s.interval)
+	c.observeAgileEpoch(s, 0)
 	return nil
 }

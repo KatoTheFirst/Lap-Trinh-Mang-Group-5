@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fb">
+  <title>Croc Crypto-Agile · Demo truyền tệp</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">⇄</span><span>Croc <span class="brand-detail">Crypto-Agile</span></span></div>
+      <span class="status" id="status" data-state="idle" role="status"><i></i><span id="statusText">Sẵn sàng</span></span>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="intro">
+      <h1>Truyền tệp đổi khóa</h1>
+      <p>Theo dõi AES-256-GCM và ChaCha20-Poly1305 luân phiên trong cùng một lượt truyền.</p>
+    </div>
+
+    <div class="setup-grid">
+      <section class="panel setup" aria-labelledby="setupTitle">
+        <h2 id="setupTitle">Thiết lập phiên truyền</h2>
+        <div class="mode-switch" role="group" aria-label="Chế độ truyền">
+          <button type="button" data-mode="local" aria-pressed="true">Demo tại máy</button>
+          <button type="button" data-mode="send" aria-pressed="false">Gửi tệp</button>
+          <button type="button" data-mode="receive" aria-pressed="false">Nhận tệp</button>
+        </div>
+        <form id="transferForm">
+          <p id="localHelp" class="hint">Tự tạo tệp 20 MB và chạy bên gửi, relay, bên nhận trên máy này. Croc điều tiết tốc độ ở mức 4 MiB/s để dễ theo dõi.</p>
+          <div class="form-fields" id="remoteFields" hidden>
+            <label class="field field-wide"><span>Địa chỉ relay</span><input id="relayAddress" placeholder="26.113.130.156:19009" autocomplete="off" spellcheck="false"><datalist id="addresses"></datalist></label>
+            <label class="field field-wide" id="sourceField" hidden><span>Đường dẫn tệp trên máy gửi</span><input id="sourceFile" placeholder="C:\Demo\test.bin" autocomplete="off" spellcheck="false"></label>
+            <label class="field" id="codeField" hidden><span>Mã nhận</span><input id="receiverCode" autocomplete="off" spellcheck="false"></label>
+            <label class="field" id="passwordField" hidden><span>Mật khẩu relay</span><input id="relayPassword" type="password" autocomplete="off"></label>
+            <label class="field field-wide" id="destinationField" hidden><span>Thư mục lưu</span><input id="destination" placeholder="croc-received" autocomplete="off" spellcheck="false"></label>
+          </div>
+          <div class="form-actions">
+            <label class="field chunk-field" id="chunksField"><span>Chunk mỗi epoch</span><input id="chunks" type="number" min="1" max="16777216" value="100" required></label>
+            <button type="submit" class="button primary" id="startButton">Bắt đầu demo <span aria-hidden="true">→</span></button>
+            <button type="button" class="button secondary" id="stopButton" hidden>Dừng phiên</button>
+          </div>
+        </form>
+        <p class="feedback" id="feedback" role="alert" hidden></p>
+      </section>
+
+      <section class="panel route-panel" aria-labelledby="routeTitle">
+        <div class="section-heading"><h2 id="routeTitle">Đường truyền</h2><span class="pill">TCP relay</span></div>
+        <div id="route" class="route" data-live="false">
+          <div class="route-node"><b aria-hidden="true">↑</b><span>Máy gửi</span></div>
+          <div class="route-line" aria-hidden="true"></div>
+          <div class="route-node relay-node"><b aria-hidden="true">⇄</b><span>Relay</span></div>
+          <div class="route-line" aria-hidden="true"></div>
+          <div class="route-node"><b aria-hidden="true">↓</b><span>Máy nhận</span></div>
+        </div>
+        <dl class="route-details">
+          <div><dt>Relay</dt><dd id="relayEndpoint">—</dd></div>
+          <div><dt>Phiên</dt><dd id="sessionId">—</dd></div>
+        </dl>
+        <div class="invite" id="invite" hidden>
+          <dl class="route-details"><div><dt>Mã nhận</dt><dd id="inviteCode"></dd></div><div><dt>Mật khẩu relay</dt><dd id="invitePassword"></dd></div></dl>
+          <button id="copyInvite" type="button" class="button secondary small">Sao chép thông tin kết nối</button>
+          <span id="copyStatus" class="hint" role="status"></span>
+        </div>
+      </section>
+    </div>
+
+    <section class="metrics" aria-label="Số liệu phiên truyền">
+      <article class="panel metric progress-metric">
+        <h3>Dữ liệu đã truyền</h3>
+        <div class="metric-value" id="percent">—</div>
+        <progress id="progress" max="100" value="0" aria-label="Tiến độ truyền"></progress>
+        <p id="bytes">Chờ tệp</p>
+      </article>
+      <article class="panel metric">
+        <h3>Tốc độ gần nhất</h3>
+        <div class="metric-value" id="rate">—</div>
+        <p id="peak">Đỉnh đo được —</p>
+      </article>
+      <article class="panel metric">
+        <h3>Thời gian truyền</h3>
+        <div class="metric-value" id="elapsed">—</div>
+        <p id="average">Trung bình —</p>
+      </article>
+      <article class="panel metric epoch-metric">
+        <h3>Epoch hiện tại</h3>
+        <div class="metric-value" id="epoch">—</div>
+        <p><span class="suite" id="algorithm" data-suite="none">Chờ thương lượng</span></p>
+      </article>
+    </section>
+
+    <div class="detail-grid">
+      <section class="panel chart-panel" aria-labelledby="chartTitle">
+        <div class="section-heading"><div><h2 id="chartTitle">Tốc độ truyền theo thời gian</h2><p class="hint">Dữ liệu tệp thực tế · MB/s</p></div><span class="live-indicator" id="chartIndicator" hidden>● Đang đo</span></div>
+        <div class="chart-wrap">
+          <canvas id="chart" role="img" aria-label="Biểu đồ tốc độ truyền tệp theo thời gian"></canvas>
+          <p id="chartEmpty">Biểu đồ sẽ xuất hiện khi bắt đầu truyền tệp.</p>
+        </div>
+      </section>
+
+      <section class="panel timeline-panel" aria-labelledby="timelineTitle">
+        <div class="section-heading"><h2 id="timelineTitle">Nhật ký đổi khóa</h2><span class="pill" id="updateCount">0 cập nhật</span></div>
+        <p id="timelineEmpty" class="empty">Chờ hai đầu thương lượng thuật toán.</p>
+        <ol id="timeline" class="timeline"></ol>
+      </section>
+    </div>
+
+    <section class="panel result" id="result" aria-labelledby="resultTitle" hidden>
+      <div class="section-heading"><h2 id="resultTitle">Toàn vẹn tệp</h2><span class="pill" id="verified" hidden>SHA-256 trùng khớp</span></div>
+      <dl id="resultRows" class="result-rows"></dl>
+    </section>
+  </main>
+</body>
+</html>

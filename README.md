@@ -61,6 +61,7 @@ Chi tiết ở [TEST_RESULTS.md](TEST_RESULTS.md).
 ## Tài liệu
 
 - [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md): hướng dẫn demo trên hai máy và trên một máy
+- [Giao diện demo](DEMO_RUNBOOK.md#giao-diện-demo): chạy thử và xem tốc độ, tiến độ, epoch, ACK và SHA-256 trong trình duyệt
 - [croc/AGILE_PROTOCOL.md](croc/AGILE_PROTOCOL.md): đặc tả giao thức
 - [TEST_RESULTS.md](TEST_RESULTS.md): kết quả kiểm thử
 - [benchmark.csv](benchmark.csv): số đo từng lượt benchmark

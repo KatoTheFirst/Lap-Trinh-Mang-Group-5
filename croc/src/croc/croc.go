@@ -147,6 +147,9 @@ type Options struct {
 	// stdin. It runs on a croc goroutine and must return when ctx ends. An
 	// error other than ctx's counts as no.
 	Prompt func(ctx context.Context, q Question) (bool, error) `json:"-"`
+
+	// Observer receives optional transfer telemetry from this client.
+	Observer *TransferObserver `json:"-"`
 }
 
 // TransportMode controls how a sender selects the file-data connection after
@@ -1860,6 +1863,7 @@ func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, t
 	c.TotalNumberOfContents = len(filesInfo)
 	c.FilesToTransfer = filesInfo
 	c.tailcat.transferBytes.Store(totalLogicalTransferSize(filesInfo))
+	c.observeFiles()
 	c.startTailcatPreparation()
 	flags, webURL := receiveInstructions(c.Options)
 	hashResult := make(chan error, 1)
@@ -2664,6 +2668,7 @@ func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error)
 	if err = validateSendingTextOffer(senderInfo.SendingText, c.FilesToTransfer, c.EmptyFoldersToTransfer, c.TotalNumberFolders); err != nil {
 		return true, err
 	}
+	c.observeFiles()
 	c.Options.SendingText = senderInfo.SendingText
 	c.TotalNumberOfContents = 0
 	if c.FilesToTransfer != nil {
@@ -3928,6 +3933,7 @@ func (c *Client) receiveData(i int, dataConn *comm.Comm, attempt *transferAttemp
 		}
 		c.receiveMutex.Unlock()
 
+		c.observePayload(int64(len(data) - 8))
 		c.addProgress(int64(len(data[8:])))
 		if finished {
 			log.Debug("finished receiving!")
@@ -4071,6 +4077,7 @@ func (c *Client) sendData(i int, dataConn *comm.Comm, fread *os.File, queue *req
 				}
 				return
 			}
+			c.observePayload(int64(n))
 			if queue.progress != nil {
 				queue.progress(readingPos, n)
 			} else {

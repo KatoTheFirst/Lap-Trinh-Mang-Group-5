@@ -55,6 +55,51 @@ $env:GOOS='linux'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'; go build -tags cro
 
 Sau khi chép file sang Linux, chạy `chmod +x croc-agile`.
 
+## Giao diện demo
+
+Trên Windows, dùng hai lệnh sau trong thư mục `croc` để build và chạy giao diện.
+
+```powershell
+go build -tags croc_no_tailcat -o croc-agile-demo.exe ./cmd/croc-agile-demo
+.\croc-agile-demo.exe
+```
+
+Ứng dụng mở bảng điều khiển tại địa chỉ `127.0.0.1` in trong cửa sổ lệnh. Trên Linux, bỏ đuôi `.exe` và chạy `./croc-agile-demo`.
+
+- **Demo tại máy** tạo tệp ngẫu nhiên 20 MB rồi tự chạy cả máy gửi, relay và máy nhận. Chọn **Bắt đầu demo** để xem một lượt truyền thật với mức điều tiết 4 MiB/s. Tốc độ đo được có thể vượt mức này ở đầu lượt. Sau khi truyền xong, giao diện tự tính và đối chiếu SHA-256 của hai tệp.
+- **Gửi tệp** chạy relay trên IPv4 đã chọn và gửi một tệp trên máy đó. Nếu dùng Radmin VPN, chọn IPv4 của adapter Radmin trên máy gửi. Giữ bảng điều khiển mở và chuyển địa chỉ relay, mã nhận và mật khẩu relay cho máy kia.
+- **Nhận tệp** dùng cùng bản `croc-agile-demo.exe` trên máy kia. Nhập thông tin từ máy gửi rồi chọn **Bắt đầu nhận**. Ứng dụng tạo thư mục con riêng cho mỗi lượt và hiển thị SHA-256 của tệp nhận để đối chiếu với bên gửi.
+
+Bộ đếm và biểu đồ đo byte nội dung tệp. Nhật ký ghi mỗi epoch sau khi thương lượng hoặc xác nhận cập nhật. Cột `ms` ở phía gửi đo thời gian chờ ranh giới epoch và ACK.
+
+Khi chạy qua hai máy Windows, relay cần TCP `19009` và `19010` trên máy gửi (hoặc cổng bạn chọn và cổng kế tiếp). Nếu cần mở firewall, chạy lệnh dưới đây bằng PowerShell với quyền Administrator trong thư mục chứa `croc-agile-demo.exe`. Ví dụ sử dụng Radmin VPN với profile Public. Thay hai IP bằng địa chỉ thực của hai máy. Với mạng khác, thay tên adapter và profile tương ứng. Lệnh cũng cập nhật được rule đã tạo ở lần chạy trước.
+
+```powershell
+$senderIP = '26.113.130.156'
+$receiverIP = '26.155.68.109'
+$program = (Resolve-Path .\croc-agile-demo.exe).Path
+$rule = @{
+    Name = 'CrocAgileUIDemo'
+    Direction = 'Inbound'
+    Action = 'Allow'
+    Enabled = 'True'
+    Program = $program
+    Protocol = 'TCP'
+    LocalAddress = $senderIP
+    RemoteAddress = $receiverIP
+    LocalPort = @('19009', '19010')
+    InterfaceAlias = 'Radmin VPN'
+    Profile = 'Public'
+}
+if (Get-NetFirewallRule -Name $rule.Name -ErrorAction SilentlyContinue) {
+    Set-NetFirewallRule @rule
+} else {
+    New-NetFirewallRule @rule -DisplayName 'Croc Agile UI demo'
+}
+```
+
+Sau buổi demo, gỡ rule bằng `Remove-NetFirewallRule -Name 'CrocAgileUIDemo'`.
+
 ## A. Demo trên hai máy
 
 ### A.1 Vai trò của hai máy
